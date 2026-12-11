@@ -1,0 +1,2148 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>家計簿・資産管理アプリ</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    :root {
+      --bg-canvas: #f4f3ef;
+      --bg-card: #ffffff;
+      --bg-subtle: #f8f7f4;
+      --ink-main: #1f1e1b;
+      --ink-muted: #6e6b63;
+      --ink-soft: #9c988e;
+      --accent-yellow: #f9ea9a;
+      --accent-yellow-deep: #f2dc6b;
+      --btn-dark: #23221f;
+      --border-light: #e7e4dc;
+    }
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+    }
+    body {
+      margin: 0;
+      background-color: var(--bg-canvas);
+      color: var(--ink-main);
+      font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic", Meiryo, sans-serif;
+      min-height: 100vh;
+    }
+    .app-shell {
+      max-width: 460px;
+      margin: 0 auto;
+      min-height: 100vh;
+      background-color: #faf9f6;
+      box-shadow: 0 12px 40px rgba(31, 30, 27, 0.08);
+      position: relative;
+      display: flex;
+      flex-direction: column;
+    }
+    .card {
+      background: var(--bg-card);
+      border: 1px solid var(--border-light);
+      border-radius: 20px;
+      box-shadow: 0 2px 10px rgba(31, 30, 27, 0.03);
+    }
+    .btn-primary-dark {
+      background: var(--btn-dark);
+      color: #ffffff;
+      border-radius: 16px;
+      font-weight: 700;
+      transition: transform 0.12s ease, opacity 0.15s ease;
+    }
+    .btn-primary-dark:active {
+      transform: scale(0.985);
+      opacity: 0.92;
+    }
+    .pill-choice {
+      border: 1.5px solid var(--border-light);
+      background: #ffffff;
+      color: var(--ink-main);
+      border-radius: 9999px;
+      padding: 8px 14px;
+      font-size: 13px;
+      font-weight: 600;
+      white-space: nowrap;
+      flex-shrink: 0;
+      transition: all 0.14s ease;
+    }
+    .pill-choice.active-dark {
+      background: var(--btn-dark);
+      color: #ffffff;
+      border-color: var(--btn-dark);
+    }
+    .pill-choice.active-yellow {
+      background: var(--accent-yellow);
+      color: var(--ink-main);
+      border-color: var(--accent-yellow-deep);
+    }
+    .no-scrollbar::-webkit-scrollbar {
+      display: none;
+    }
+    .no-scrollbar {
+      -ms-overflow-style: none;
+      scrollbar-width: none;
+    }
+    .bottom-nav-wrap {
+      position: sticky;
+      bottom: 0;
+      z-index: 30;
+      background: rgba(255, 255, 255, 0.96);
+      backdrop-filter: blur(12px);
+      border-top: 1px solid var(--border-light);
+    }
+    .nav-pill-active {
+      background: var(--accent-yellow);
+      color: var(--ink-main);
+    }
+    .sheet-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(24, 23, 20, 0.45);
+      z-index: 50;
+      display: flex;
+      align-items: flex-end;
+      justify-content: center;
+    }
+    .sheet-panel {
+      width: 100%;
+      max-width: 460px;
+      max-height: 88vh;
+      overflow-y: auto;
+      background: #faf9f6;
+      border-top-left-radius: 26px;
+      border-top-right-radius: 26px;
+      box-shadow: 0 -10px 35px rgba(0, 0, 0, 0.18);
+      animation: slideUpSheet 0.22s ease-out;
+    }
+    @keyframes slideUpSheet {
+      from { transform: translateY(36px); opacity: 0.7; }
+      to { transform: translateY(0); opacity: 1; }
+    }
+    .date-compact-input {
+      width: 156px;
+      max-width: 100%;
+      flex: none;
+    }
+  </style>
+</head>
+<body>
+  <div id="app" class="app-shell"></div>
+
+  <script>
+    const STORAGE_KEY = "kakeibo_shisan_v4_2026";
+    const CATEGORIES = ["食費", "日用品", "外食", "学食", "交通費", "趣味・娯楽", "その他"];
+    const PAYMENT_METHODS = ["現金", "交通系IC", "PayPay", "JCBカード", "Oliveカード", "キャンパスペイ"];
+    const ASSETS_LIST = ["十六銀行", "三井住友銀行", "現金", "交通系IC", "PayPay", "キャンパスペイ"];
+
+    function getTodayStr() {
+      const now = new Date();
+      const y = now.getFullYear();
+      const m = String(now.getMonth() + 1).padStart(2, "0");
+      const d = String(now.getDate()).padStart(2, "0");
+      return `${y}-${m}-${d}`;
+    }
+
+    function getCurrentMonthStr() {
+      return getTodayStr().slice(0, 7);
+    }
+
+    function shiftMonthStr(ymStr, deltaMonths) {
+      const parts = ymStr.split("-").map(Number);
+      const dt = new Date(parts[0], parts[1] - 1 + deltaMonths, 1);
+      return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, "0")}`;
+    }
+
+    function formatYen(num) {
+      const n = Number(num) || 0;
+      const sign = n < 0 ? "-" : "";
+      return `${sign}¥${Math.abs(Math.round(n)).toLocaleString("ja-JP")}`;
+    }
+
+    function formatSignedYen(num) {
+      const n = Number(num) || 0;
+      if (n > 0) return `+¥${Math.round(n).toLocaleString("ja-JP")}`;
+      if (n < 0) return `-¥${Math.abs(Math.round(n)).toLocaleString("ja-JP")}`;
+      return "¥0";
+    }
+
+    function parseMinutes(hhmm) {
+      if (!hhmm || !hhmm.includes(":")) return null;
+      const [h, m] = hhmm.split(":").map(Number);
+      if (Number.isNaN(h) || Number.isNaN(m)) return null;
+      return h * 60 + m;
+    }
+
+    // 22:00 (1320)〜翌5:00 (29*60=1740) の深夜時間帯の分数（分単位）を計算
+    function calcShiftMetrics(startStr, endStr, hourlyWage, commuteAllowance) {
+      const sMin = parseMinutes(startStr);
+      let eMin = parseMinutes(endStr);
+      if (sMin === null || eMin === null) {
+        return { minutes: 0, hoursText: "0h00m", nightMinutes: 0, basePay: 0, nightPay: 0, commute: Number(commuteAllowance) || 0, totalPay: 0 };
+      }
+      if (eMin <= sMin) {
+        eMin += 24 * 60;
+      }
+      const totalMin = Math.max(0, eMin - sMin);
+      let nightMin = 0;
+      // 0:00-5:00 (0..300), 22:00-29:00 (1320..1740)
+      const nightWindows = [
+        [0, 300],
+        [1320, 1740]
+      ];
+      for (let t = sMin; t < eMin; t++) {
+        const modT = t % 1440;
+        const inNight = nightWindows.some(([a, b]) => modT >= a && modT < b);
+        if (inNight) nightMin += 1;
+      }
+      const wage = Number(hourlyWage) || 0;
+      const regularMin = Math.max(0, totalMin - nightMin);
+      const basePay = Math.round(((regularMin + nightMin) / 60) * wage);
+      const nightPay = Math.round((nightMin / 60) * wage * 0.25);
+      const commute = Number(commuteAllowance) || 0;
+      const totalPay = basePay + nightPay + commute;
+
+      const h = Math.floor(totalMin / 60);
+      const m = totalMin % 60;
+      const hoursText = `${h}h${String(m).padStart(2, "0")}m`;
+
+      return {
+        minutes: totalMin,
+        hoursText,
+        nightMinutes: nightMin,
+        basePay,
+        nightPay,
+        commute,
+        totalPay
+      };
+    }
+
+    function getDefaultState() {
+      const curYm = getCurrentMonthStr();
+      const today = getTodayStr();
+      return {
+        activeTab: "home",
+        homeExpenseSheetOpen: false,
+        specialFundModal: null, // "pocket" | "meal" | null
+        pocketBudget: 15000,
+        mealBudget: 8000,
+        pocketUsed: 850,
+        mealUsed: 480,
+        specialUsageLogs: [
+          { id: "su1", fund: "pocket", date: `${curYm}-04`, title: "お小遣い利用（漫画・お菓子）", amount: 850 },
+          { id: "su2", fund: "meal", date: `${curYm}-06`, title: "学食利用（唐揚げ丼セット）", amount: 480 }
+        ],
+        expenses: [
+          {
+            id: "e1",
+            amount: 1250,
+            category: "食費",
+            paymentMethod: "現金",
+            deductAsset: true,
+            specialPurpose: "",
+            date: `${curYm}-05`,
+            memo: "スーパーで食材購入"
+          },
+          {
+            id: "e2",
+            amount: 850,
+            category: "趣味・娯楽",
+            paymentMethod: "PayPay",
+            deductAsset: false,
+            specialPurpose: "お小遣い",
+            date: `${curYm}-04`,
+            memo: "文庫本とドリンク"
+          },
+          {
+            id: "e3",
+            amount: 480,
+            category: "学食",
+            paymentMethod: "交通系IC",
+            deductAsset: false,
+            specialPurpose: "学食代",
+            date: `${curYm}-06`,
+            memo: "学食で唐揚げ丼"
+          },
+          {
+            id: "e4",
+            amount: 640,
+            category: "交通費",
+            paymentMethod: "交通系IC",
+            deductAsset: false,
+            specialPurpose: "",
+            date: `${curYm}-08`,
+            memo: "電車移動（大学〜駅）"
+          },
+          {
+            id: "e5",
+            amount: 1980,
+            category: "その他",
+            paymentMethod: "キャンパスペイ",
+            deductAsset: false,
+            specialPurpose: "",
+            date: today,
+            memo: "生協でノート・文具"
+          }
+        ],
+        // 資産残高
+        assets: {
+          "十六銀行": 245000,
+          "三井住友銀行": 180000,
+          "現金": 18500,
+          "交通系IC": 4520,
+          "PayPay": 12400,
+          "キャンパスペイ": 3200
+        },
+        // 資産の増減履歴（収入・入金・出金・調整）
+        assetLogs: [
+          { id: "al1", asset: "十六銀行", type: "in", amount: 55000, category: "アルバイト", date: `${curYm}-01`, memo: "先月分アルバイト給与", incomeMonth: curYm, isPlanned: false },
+          { id: "al2", asset: "三井住友銀行", type: "in", amount: 10000, category: "副業", date: `${curYm}-07`, memo: "デザイン案件報酬", incomeMonth: curYm, isPlanned: false },
+          { id: "al3", asset: "現金", type: "in", amount: 18500, category: "残高調整", date: `${curYm}-02`, memo: "ATM引き出し", incomeMonth: curYm, isPlanned: false },
+          { id: "al4", asset: "交通系IC", type: "in", amount: 4520, category: "残高調整", date: `${curYm}-03`, memo: "通学チャージ", incomeMonth: curYm, isPlanned: false },
+          { id: "al5", asset: "PayPay", type: "in", amount: 12400, category: "残高調整", date: `${curYm}-05`, memo: "銀行口座からチャージ", incomeMonth: curYm, isPlanned: false },
+          { id: "al6", asset: "キャンパスペイ", type: "in", amount: 3200, category: "残高調整", date: `${curYm}-06`, memo: "生協チャージ", incomeMonth: curYm, isPlanned: false }
+        ],
+        // 履歴タブ状態
+        historySubTab: "expense", // "expense" | "calendar" | "income"
+        expenseSearch: "",
+        expenseCategoryFilter: "すべて",
+        expenseStartDate: "",
+        expenseEndDate: "",
+        expenseScrollLeft: 0,
+        calendarMonth: curYm,
+        selectedCalendarDate: null,
+        incomeSearch: "",
+        incomeStartDate: "",
+        incomeEndDate: "",
+        editingExpenseId: null,
+        // 資産詳細＆残高調整モーダル状態
+        selectedAssetDetail: null,
+        assetDetailSearch: "",
+        assetAdjustModalOpen: false,
+        assetAdjustType: "in", // "in" | "out"
+        // 収入・シフト・勤務先設定状態
+        incomeViewMode: "month", // "month" | "year"
+        incomeMonth: curYm,
+        incomeMonthlyGoal: 50000,
+        workplaces: [
+          {
+            id: "wp1",
+            name: "ヤマト運輸",
+            color: "#23221f",
+            payTiming: "next_month", // "same_month" | "next_month"
+            payDay: 15,
+            hourlyWage: 1300,
+            commuteAllowance: 500,
+            defaultAsset: "十六銀行"
+          },
+          {
+            id: "wp2",
+            name: "スシロー",
+            color: "#5b7c99",
+            payTiming: "next_month",
+            payDay: 20,
+            hourlyWage: 1250,
+            commuteAllowance: 300,
+            defaultAsset: "三井住友銀行"
+          }
+        ],
+        shifts: [
+          {
+            id: "sh1",
+            workplaceId: "wp1",
+            date: `${curYm}-03`,
+            start: "18:00",
+            end: "23:00",
+            status: "worked" // "worked" | "planned"
+          },
+          {
+            id: "sh2",
+            workplaceId: "wp2",
+            date: `${curYm}-09`,
+            start: "17:00",
+            end: "21:00",
+            status: "worked"
+          },
+          {
+            id: "sh3",
+            workplaceId: "wp2",
+            date: `${curYm}-22`,
+            start: "19:00",
+            end: "23:30",
+            status: "planned"
+          }
+        ],
+        workplaceModalOpen: false,
+        editingWorkplaceId: null,
+        // 振り返りタブ状態
+        reviewPeriodMode: "month", // "month" | "custom"
+        reviewStartDate: `${curYm}-01`,
+        reviewEndDate: today
+      };
+    }
+
+    function loadState() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (!raw) return getDefaultState();
+        const parsed = JSON.parse(raw);
+        const def = getDefaultState();
+        return {
+          ...def,
+          ...parsed,
+          assets: { ...def.assets, ...(parsed.assets || {}) }
+        };
+      } catch (e) {
+        return getDefaultState();
+      }
+    }
+
+    let state = loadState();
+
+    function saveState() {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      } catch (e) {
+        console.warn("Storage save failed:", e);
+      }
+    }
+
+    function getTargetIncomeMonth(workDateStr, payTiming) {
+      const ym = (workDateStr || getTodayStr()).slice(0, 7);
+      return payTiming === "next_month" ? shiftMonthStr(ym, 1) : ym;
+    }
+
+    // 収入合計（今月または指定月）：資産増減履歴の入金（収入/給与）＋ 確定シフトの支給対象月分
+    function getMonthIncomeTotal(ymStr) {
+      const fromAssetLogs = state.assetLogs
+        .filter((log) => {
+          if (log.type !== "in") return false;
+          if (log.category === "残高調整") return false;
+          const targetYm = log.incomeMonth || (log.date || "").slice(0, 7);
+          return targetYm === ymStr;
+        })
+        .reduce((sum, log) => sum + (Number(log.amount) || 0), 0);
+
+      const fromShifts = state.shifts
+        .filter((sh) => {
+          if (sh.status !== "worked") return false;
+          const wp = state.workplaces.find((w) => w.id === sh.workplaceId);
+          if (!wp) return false;
+          return getTargetIncomeMonth(sh.date, wp.payTiming) === ymStr;
+        })
+        .reduce((sum, sh) => {
+          const wp = state.workplaces.find((w) => w.id === sh.workplaceId);
+          const m = calcShiftMetrics(sh.start, sh.end, wp.hourlyWage, wp.commuteAllowance);
+          return sum + m.totalPay;
+        }, 0);
+
+      return fromAssetLogs + fromShifts;
+    }
+
+    function getMonthExpenseTotal(ymStr) {
+      return state.expenses
+        .filter((e) => (e.date || "").startsWith(ymStr))
+        .reduce((sum, e) => sum + (Number(e.amount) || 0), 0);
+    }
+
+    function getTotalAssets() {
+      return ASSETS_LIST.reduce((sum, name) => sum + (Number(state.assets[name]) || 0), 0);
+    }
+
+    function switchTab(nextTab) {
+      if (nextTab === "history" && state.activeTab !== "history") {
+        state.expenseCategoryFilter = "すべて";
+        state.expenseScrollLeft = 0;
+      }
+      state.activeTab = nextTab;
+      if (nextTab !== "home") {
+        state.homeExpenseSheetOpen = false;
+      }
+      saveState();
+      render();
+    }
+
+    function render() {
+      const root = document.getElementById("app");
+      if (!root) return;
+
+      const curYm = getCurrentMonthStr();
+      const monthIncome = getMonthIncomeTotal(curYm);
+      const monthExpense = getMonthExpenseTotal(curYm);
+      const netBalance = monthIncome - monthExpense;
+
+      let bodyHtml = "";
+      if (state.activeTab === "home") {
+        bodyHtml = renderHomeTab(netBalance);
+      } else if (state.activeTab === "history") {
+        bodyHtml = renderHistoryTab();
+      } else if (state.activeTab === "assets") {
+        bodyHtml = renderAssetsTab();
+      } else if (state.activeTab === "income") {
+        bodyHtml = renderIncomeTab();
+      } else if (state.activeTab === "review") {
+        bodyHtml = renderReviewTab();
+      }
+
+      const modalsHtml = [
+        state.activeTab === "home" && state.homeExpenseSheetOpen ? renderExpenseSheetModal() : "",
+        state.specialFundModal ? renderSpecialFundModal() : "",
+        state.editingExpenseId ? renderEditExpenseModal() : "",
+        state.assetAdjustModalOpen && state.selectedAssetDetail ? renderAssetAdjustModal() : "",
+        state.workplaceModalOpen ? renderWorkplaceModal() : ""
+      ].join("");
+
+      root.innerHTML = `
+        <header class="px-5 pt-4 pb-3 flex items-center justify-between bg-[#faf9f6] border-b border-[#e7e4dc]/70 sticky top-0 z-20">
+          <div class="flex items-center gap-2.5">
+            <div class="w-8 h-8 rounded-full bg-[#f9ea9a] flex items-center justify-center text-sm font-bold text-[#1f1e1b]">¥</div>
+            <h1 class="text-[17px] font-bold tracking-tight text-[#1f1e1b]">家計簿・資産管理アプリ</h1>
+          </div>
+          <span class="text-xs font-medium text-[#6e6b63] bg-white px-2.5 py-1 rounded-full border border-[#e7e4dc]">${curYm.replace("-", "年")}月</span>
+        </header>
+
+        <main class="flex-1 px-4 pt-4 pb-24 space-y-4">
+          ${bodyHtml}
+        </main>
+
+        ${renderBottomNav()}
+        ${modalsHtml}
+      `;
+
+      attachEventListeners();
+    }
+
+    function renderBottomNav() {
+      const tabs = [
+        { id: "home", label: "ホーム", icon: "🏠" },
+        { id: "history", label: "履歴", icon: "📋" },
+        { id: "assets", label: "資産", icon: "👛" },
+        { id: "income", label: "収入", icon: "💴" },
+        { id: "review", label: "振り返り", icon: "📊" }
+      ];
+
+      return `
+        <nav class="bottom-nav-wrap px-2 py-2">
+          <div class="grid grid-cols-5 gap-1">
+            ${tabs.map((t) => {
+              const active = state.activeTab === t.id;
+              return `
+                <button type="button" data-nav-tab="${t.id}"
+                  class="flex flex-col items-center justify-center py-1.5 rounded-2xl transition ${active ? "nav-pill-active font-bold" : "text-[#6e6b63] hover:bg-[#f4f3ef]"}">
+                  <span class="text-base leading-none mb-1">${t.icon}</span>
+                  <span class="text-[11px] leading-tight">${t.label}</span>
+                </button>
+              `;
+            }).join("")}
+          </div>
+        </nav>
+      `;
+    }
+
+    // ==================== 【ホーム】 ====================
+    function renderHomeTab(netBalance) {
+      const pocketRemaining = (Number(state.pocketBudget) || 0) - (Number(state.pocketUsed) || 0);
+      const mealRemaining = (Number(state.mealBudget) || 0) - (Number(state.mealUsed) || 0);
+
+      return `
+        <section class="card p-5">
+          <div class="flex items-start justify-between gap-3">
+            <div>
+              <p class="text-xs font-semibold text-[#6e6b63] mb-1">今月の収支</p>
+              <p class="text-3xl font-extrabold tracking-tight text-[#1f1e1b]">${formatYen(netBalance)}</p>
+              <p class="text-[11px] text-[#6e6b63] mt-1">収入総額 − 支出総額</p>
+            </div>
+            <div class="w-16 h-16 rounded-2xl bg-[#f9ea9a]/55 border border-[#f2dc6b] flex flex-col items-center justify-center shrink-0">
+              <span class="text-2xl leading-none">🌿</span>
+              <span class="text-[10px] font-bold text-[#1f1e1b] mt-1">収支管理</span>
+            </div>
+          </div>
+        </section>
+
+        <section class="grid grid-cols-2 gap-3">
+          <button type="button" data-open-fund="pocket"
+            class="card p-4 text-left hover:border-[#d6d1c4] transition active:scale-[0.99]">
+            <div class="w-9 h-9 rounded-xl bg-[#f9ea9a] flex items-center justify-center text-lg mb-3">🐷</div>
+            <p class="text-xs font-bold text-[#6e6b63]">お小遣い</p>
+            <p class="text-xl font-extrabold text-[#1f1e1b] mt-1">${formatYen(pocketRemaining)}</p>
+            <p class="text-[11px] text-[#9c988e] mt-1.5">残高・自由設定</p>
+          </button>
+
+          <button type="button" data-open-fund="meal"
+            class="card p-4 text-left hover:border-[#d6d1c4] transition active:scale-[0.99]">
+            <div class="w-9 h-9 rounded-xl bg-[#f9ea9a] flex items-center justify-center text-lg mb-3">🍜</div>
+            <p class="text-xs font-bold text-[#6e6b63]">学食代</p>
+            <p class="text-xl font-extrabold text-[#1f1e1b] mt-1">${formatYen(mealRemaining)}</p>
+            <p class="text-[11px] text-[#9c988e] mt-1.5">残高・自由設定</p>
+          </button>
+        </section>
+
+        <section class="card p-4">
+          <div class="flex items-center justify-between mb-2">
+            <h2 class="text-sm font-bold text-[#1f1e1b]">今月のお渡し</h2>
+            <span class="text-[11px] text-[#9c988e]">配分管理</span>
+          </div>
+          <div class="grid grid-cols-2 divide-x divide-[#e7e4dc] py-1">
+            <div class="pr-3">
+              <p class="text-xs text-[#6e6b63]">自分</p>
+              <p class="text-lg font-bold text-[#1f1e1b] mt-0.5">${formatYen(state.pocketBudget)}</p>
+            </div>
+            <div class="pl-3">
+              <p class="text-xs text-[#6e6b63]">家族・予備</p>
+              <p class="text-lg font-bold text-[#1f1e1b] mt-0.5">¥0</p>
+            </div>
+          </div>
+          <p class="text-[11px] text-[#9c988e] mt-2">配分した時点でお渡し済み。使い残しは管理しません。</p>
+        </section>
+
+        <button type="button" id="homeRecordExpenseBtn" class="btn-primary-dark w-full py-4 px-5 text-sm flex items-center justify-center gap-2 shadow-sm">
+          <span>✏️</span>
+          <span>支出を記録</span>
+        </button>
+      `;
+    }
+
+    function renderExpenseSheetModal() {
+      const today = getTodayStr();
+      return `
+        <div class="sheet-backdrop" id="expenseSheetBackdrop">
+          <div class="sheet-panel p-5" onclick="event.stopPropagation()">
+            <div class="flex items-center justify-between mb-4">
+              <h2 class="text-lg font-extrabold text-[#1f1e1b]">支出を記録</h2>
+              <button type="button" id="closeExpenseSheetBtn" class="w-8 h-8 rounded-full bg-[#efede6] text-[#1f1e1b] font-bold flex items-center justify-center">✕</button>
+            </div>
+
+            <form id="homeExpenseForm" class="space-y-4">
+              <div class="card p-4">
+                <label class="block text-xs font-bold text-[#6e6b63] mb-1">金額</label>
+                <div class="flex items-center gap-1">
+                  <span class="text-2xl font-extrabold text-[#1f1e1b]">¥</span>
+                  <input type="number" id="expAmountInput" min="1" step="1" placeholder="0" required
+                    class="w-full text-2xl font-extrabold text-[#1f1e1b] bg-transparent focus:outline-none" />
+                </div>
+              </div>
+
+              <div>
+                <p class="text-xs font-bold text-[#6e6b63] mb-2">カテゴリー</p>
+                <div id="expCategoryGroup" class="flex flex-wrap gap-2">
+                  ${CATEGORIES.map((cat, idx) => `
+                    <button type="button" data-exp-cat="${cat}"
+                      class="pill-choice ${idx === 0 ? "active-dark" : ""}">${cat}</button>
+                  `).join("")}
+                </div>
+              </div>
+
+              <div>
+                <div class="flex items-center justify-between mb-2">
+                  <p class="text-xs font-bold text-[#6e6b63]">支払い方法</p>
+                  <label class="inline-flex items-center gap-1.5 text-xs text-[#6e6b63] cursor-pointer">
+                    <input type="checkbox" id="expDeductAsset" checked class="rounded border-[#d6d1c4]" />
+                    <span>資産からも引く</span>
+                  </label>
+                </div>
+                <div id="expPaymentGroup" class="flex flex-wrap gap-2">
+                  ${PAYMENT_METHODS.map((pm, idx) => `
+                    <button type="button" data-exp-pm="${pm}"
+                      class="pill-choice ${idx === 0 ? "active-dark" : ""}">${pm}</button>
+                  `).join("")}
+                </div>
+              </div>
+
+              <div>
+                <div class="flex items-center justify-between mb-2">
+                  <p class="text-xs font-bold text-[#6e6b63]">特定用途（任意・選択しなくてもOK）</p>
+                  <button type="button" id="clearSpecialPurposeBtn" class="text-[11px] text-[#6e6b63] underline">選択解除</button>
+                </div>
+                <div id="expSpecialGroup" class="flex flex-wrap gap-2">
+                  <button type="button" data-exp-special="お小遣い" class="pill-choice">お小遣い</button>
+                  <button type="button" data-exp-special="学食代" class="pill-choice">学食代</button>
+                </div>
+              </div>
+
+              <div class="flex items-center justify-between gap-3 pt-1">
+                <div class="date-compact-input">
+                  <label for="expDateInput" class="block text-xs font-bold text-[#6e6b63] mb-1">日付</label>
+                  <input type="date" id="expDateInput" value="${today}"
+                    class="w-full h-10 px-2.5 rounded-xl border border-[#e7e4dc] bg-white text-xs font-semibold text-[#1f1e1b] focus:outline-none" />
+                </div>
+                <div class="flex-1 min-w-0">
+                  <label for="expMemoInput" class="block text-xs font-bold text-[#6e6b63] mb-1">メモ（任意）</label>
+                  <input type="text" id="expMemoInput" placeholder="例：学食で唐揚げ丼"
+                    class="w-full h-10 px-3 rounded-xl border border-[#e7e4dc] bg-white text-xs text-[#1f1e1b] focus:outline-none" />
+                </div>
+              </div>
+
+              <button type="submit" class="btn-primary-dark w-full py-3.5 text-sm">この内容で記録する</button>
+            </form>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderSpecialFundModal() {
+      const isPocket = state.specialFundModal === "pocket";
+      const title = isPocket ? "お小遣い 設定・利用履歴" : "学食代 設定・利用履歴";
+      const currentBudget = isPocket ? state.pocketBudget : state.mealBudget;
+      const currentUsed = isPocket ? state.pocketUsed : state.mealUsed;
+      const logs = state.specialUsageLogs.filter((l) => l.fund === state.specialFundModal);
+
+      return `
+        <div class="sheet-backdrop" id="specialFundBackdrop">
+          <div class="sheet-panel p-5" onclick="event.stopPropagation()">
+            <div class="flex items-center justify-between mb-4">
+              <h2 class="text-base font-extrabold text-[#1f1e1b]">${title}</h2>
+              <button type="button" id="closeSpecialFundBtn" class="w-8 h-8 rounded-full bg-[#efede6] text-[#1f1e1b] font-bold flex items-center justify-center">✕</button>
+            </div>
+
+            <form id="specialFundForm" class="card p-4 space-y-3 mb-4">
+              <div>
+                <label for="fundBudgetInput" class="block text-xs font-bold text-[#6e6b63] mb-1">今月の予算額（自由入力・円）</label>
+                <input type="number" id="fundBudgetInput" min="0" step="1" value="${Number(currentBudget) || 0}"
+                  class="w-full h-11 px-3 rounded-xl border border-[#e7e4dc] bg-[#faf9f6] text-base font-bold text-[#1f1e1b] focus:outline-none" />
+              </div>
+              <div>
+                <label for="fundUsedInput" class="block text-xs font-bold text-[#6e6b63] mb-1">今月の利用額（円）</label>
+                <input type="number" id="fundUsedInput" min="0" step="1" value="${Number(currentUsed) || 0}"
+                  class="w-full h-11 px-3 rounded-xl border border-[#e7e4dc] bg-[#faf9f6] text-base font-bold text-[#1f1e1b] focus:outline-none" />
+              </div>
+              <button type="submit" class="btn-primary-dark w-full py-3 text-sm">設定を保存する</button>
+            </form>
+
+            <div class="card p-4">
+              <h3 class="text-xs font-bold text-[#6e6b63] mb-2.5">今月の利用履歴（下にスクロールして確認）</h3>
+              ${logs.length === 0
+                ? `<p class="text-xs text-[#9c988e] py-3">今月の利用履歴はありません。</p>`
+                : `<div class="divide-y divide-[#efede6]">
+                    ${logs.map((l) => `
+                      <div class="py-2.5 flex items-center justify-between gap-2">
+                        <div>
+                          <p class="text-xs font-bold text-[#1f1e1b]">${escapeHtml(l.title)}</p>
+                          <p class="text-[11px] text-[#9c988e]">${escapeHtml(l.date)}</p>
+                        </div>
+                        <span class="text-xs font-bold text-[#1f1e1b]">-${formatYen(l.amount)}</span>
+                      </div>
+                    `).join("")}
+                  </div>`
+              }
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    // ==================== 【履歴】 ====================
+    function renderHistoryTab() {
+      const subTabs = [
+        { id: "expense", label: "支出履歴" },
+        { id: "calendar", label: "カレンダー履歴" },
+        { id: "income", label: "収入履歴" }
+      ];
+
+      let subContent = "";
+      if (state.historySubTab === "expense") {
+        subContent = renderExpenseHistoryView();
+      } else if (state.historySubTab === "calendar") {
+        subContent = renderCalendarHistoryView();
+      } else {
+        subContent = renderIncomeHistoryView();
+      }
+
+      return `
+        <div class="grid grid-cols-3 gap-1.5 bg-[#efede6] p-1 rounded-2xl">
+          ${subTabs.map((st) => {
+            const active = state.historySubTab === st.id;
+            return `
+              <button type="button" data-hist-subtab="${st.id}"
+                class="py-2 rounded-xl text-xs font-bold transition ${active ? "bg-[#f9ea9a] text-[#1f1e1b] shadow-xs" : "text-[#6e6b63]"}">
+                ${st.label}
+              </button>
+            `;
+          }).join("")}
+        </div>
+        ${subContent}
+      `;
+    }
+
+    function renderExpenseHistoryView() {
+      const tagOptions = ["すべて", ...CATEGORIES, ...PAYMENT_METHODS, "お小遣い", "学食代"];
+      const q = (state.expenseSearch || "").trim().toLowerCase();
+
+      const filtered = state.expenses
+        .filter((item) => {
+          if (state.expenseCategoryFilter && state.expenseCategoryFilter !== "すべて") {
+            const f = state.expenseCategoryFilter;
+            const matchTag =
+              item.category === f ||
+              item.paymentMethod === f ||
+              item.specialPurpose === f;
+            if (!matchTag) return false;
+          }
+          if (state.expenseStartDate && item.date < state.expenseStartDate) return false;
+          if (state.expenseEndDate && item.date > state.expenseEndDate) return false;
+          if (q) {
+            const hay = `${item.memo || ""} ${item.category || ""} ${item.paymentMethod || ""} ${item.specialPurpose || ""} ${item.amount || ""} ${item.date || ""}`.toLowerCase();
+            if (!hay.includes(q)) return false;
+          }
+          return true;
+        })
+        .sort((a, b) => (b.date || "").localeCompare(a.date || "") || b.id.localeCompare(a.id));
+
+      return `
+        <section class="card p-4 space-y-3">
+          <div>
+            <label for="expenseSearchInput" class="block text-xs font-bold text-[#6e6b63] mb-1">キーワード検索</label>
+            <input type="text" id="expenseSearchInput" value="${escapeAttr(state.expenseSearch)}"
+              placeholder="メモ・カテゴリー・支払い方法などで検索"
+              class="w-full h-10 px-3 rounded-xl border border-[#e7e4dc] bg-[#faf9f6] text-xs text-[#1f1e1b] focus:outline-none" />
+          </div>
+
+          <div>
+            <p class="text-xs font-bold text-[#6e6b63] mb-1.5">タグ・カテゴリー抽出</p>
+            <div id="expenseTagScrollBar" class="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
+              ${tagOptions.map((tag) => {
+                const active = state.expenseCategoryFilter === tag;
+                return `
+                  <button type="button" data-exp-filter-tag="${escapeAttr(tag)}"
+                    class="pill-choice ${active ? "active-dark" : ""}">${escapeHtml(tag)}</button>
+                `;
+              }).join("")}
+            </div>
+          </div>
+
+          <div class="grid grid-cols-2 gap-2">
+            <div>
+              <label for="expFilterStart" class="block text-[11px] font-bold text-[#6e6b63] mb-1">開始日</label>
+              <input type="date" id="expFilterStart" value="${escapeAttr(state.expenseStartDate)}"
+                class="w-full h-9 px-2 rounded-xl border border-[#e7e4dc] bg-[#faf9f6] text-xs text-[#1f1e1b]" />
+            </div>
+            <div>
+              <label for="expFilterEnd" class="block text-[11px] font-bold text-[#6e6b63] mb-1">終了日</label>
+              <input type="date" id="expFilterEnd" value="${escapeAttr(state.expenseEndDate)}"
+                class="w-full h-9 px-2 rounded-xl border border-[#e7e4dc] bg-[#faf9f6] text-xs text-[#1f1e1b]" />
+            </div>
+          </div>
+        </section>
+
+        <section class="space-y-2.5">
+          <div class="flex items-center justify-between px-1">
+            <span class="text-xs font-bold text-[#6e6b63]">支出一覧（${filtered.length}件・新しい順）</span>
+            <span class="text-xs font-extrabold text-[#1f1e1b]">合計 ${formatYen(filtered.reduce((s, x) => s + (Number(x.amount) || 0), 0))}</span>
+          </div>
+
+          ${filtered.length === 0
+            ? `<div class="card p-6 text-center text-xs text-[#9c988e]">該当する支出履歴はありません。</div>`
+            : filtered.map((item) => `
+                <div class="card p-3.5 flex items-center justify-between gap-2">
+                  <div class="flex-1 min-w-0 cursor-pointer" data-edit-expense="${escapeAttr(item.id)}">
+                    <div class="flex items-center gap-1.5 flex-wrap mb-1">
+                      <span class="text-[11px] font-bold px-2 py-0.5 rounded-full bg-[#f9ea9a] text-[#1f1e1b]">${escapeHtml(item.category)}</span>
+                      <span class="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-[#f4f3ef] text-[#6e6b63]">${escapeHtml(item.paymentMethod)}</span>
+                      ${item.specialPurpose ? `<span class="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-[#e8f0fe] text-[#2b547e]">${escapeHtml(item.specialPurpose)}</span>` : ""}
+                    </div>
+                    <p class="text-xs font-bold text-[#1f1e1b] truncate">${escapeHtml(item.memo || "（メモなし）")}</p>
+                    <p class="text-[11px] text-[#9c988e] mt-0.5">${escapeHtml(item.date)}</p>
+                  </div>
+                  <div class="flex items-center gap-2 shrink-0">
+                    <span class="text-sm font-extrabold text-[#1f1e1b] cursor-pointer" data-edit-expense="${escapeAttr(item.id)}">-${formatYen(item.amount)}</span>
+                    <button type="button" data-delete-expense="${escapeAttr(item.id)}"
+                      class="px-2.5 py-1.5 rounded-xl bg-[#fceaea] text-[#b42318] text-[11px] font-bold hover:bg-[#f8d7d7]">削除</button>
+                  </div>
+                </div>
+              `).join("")
+          }
+        </section>
+      `;
+    }
+
+    function renderCalendarHistoryView() {
+      const ym = state.calendarMonth || getCurrentMonthStr();
+      const [year, month] = ym.split("-").map(Number);
+      const firstDay = new Date(year, month - 1, 1);
+      const startWeekday = firstDay.getDay(); // 0=日
+      const daysInMonth = new Date(year, month, 0).getDate();
+
+      const dayMap = {};
+      state.expenses.forEach((e) => {
+        if ((e.date || "").startsWith(ym)) {
+          const d = Number((e.date || "").slice(8, 10));
+          if (!dayMap[d]) dayMap[d] = { inc: 0, exp: 0 };
+          dayMap[d].exp += Number(e.amount) || 0;
+        }
+      });
+      state.assetLogs.forEach((log) => {
+        if ((log.date || "").startsWith(ym) && log.type === "in" && log.category !== "残高調整") {
+          const d = Number((log.date || "").slice(8, 10));
+          if (!dayMap[d]) dayMap[d] = { inc: 0, exp: 0 };
+          dayMap[d].inc += Number(log.amount) || 0;
+        }
+      });
+
+      const monthInc = Object.values(dayMap).reduce((s, v) => s + v.inc, 0);
+      const monthExp = Object.values(dayMap).reduce((s, v) => s + v.exp, 0);
+
+      const cells = [];
+      for (let i = 0; i < startWeekday; i++) {
+        cells.push(`<div class="h-16 rounded-xl bg-[#faf9f6]/60"></div>`);
+      }
+      for (let d = 1; d <= daysInMonth; d++) {
+        const dateStr = `${ym}-${String(d).padStart(2, "0")}`;
+        const info = dayMap[d] || { inc: 0, exp: 0 };
+        const isSelected = state.selectedCalendarDate === dateStr;
+        cells.push(`
+          <button type="button" data-cal-date="${dateStr}"
+            class="h-16 p-1 rounded-xl border text-left flex flex-col justify-between transition ${isSelected ? "border-[#23221f] bg-[#f9ea9a]/45" : "border-[#efede6] bg-white hover:bg-[#faf9f6]"}">
+            <span class="text-[11px] font-bold ${startWeekday + d - 1 % 7 === 0 ? "text-[#b42318]" : "text-[#1f1e1b]"}">${d}</span>
+            <div class="leading-tight space-y-0.5 overflow-hidden">
+              ${info.inc > 0 ? `<div class="text-[9px] font-bold text-[#1570ef] truncate">+${info.inc.toLocaleString()}</div>` : ""}
+              ${info.exp > 0 ? `<div class="text-[9px] font-bold text-[#d92d20] truncate">-${info.exp.toLocaleString()}</div>` : ""}
+            </div>
+          </button>
+        `);
+      }
+
+      const selectedDate = state.selectedCalendarDate;
+      const dayExpenses = selectedDate ? state.expenses.filter((e) => e.date === selectedDate) : [];
+      const dayIncomes = selectedDate ? state.assetLogs.filter((l) => l.date === selectedDate && l.type === "in" && l.category !== "残高調整") : [];
+
+      return `
+        <section class="card p-4">
+          <div class="flex items-center justify-between mb-3">
+            <button type="button" id="calPrevMonthBtn" class="w-8 h-8 rounded-full bg-[#f4f3ef] font-bold text-sm">＜</button>
+            <h2 class="text-sm font-extrabold text-[#1f1e1b]">${year}年${month}月</h2>
+            <button type="button" id="calNextMonthBtn" class="w-8 h-8 rounded-full bg-[#f4f3ef] font-bold text-sm">＞</button>
+          </div>
+
+          <div class="grid grid-cols-3 gap-2 bg-[#faf9f6] border border-[#e7e4dc] rounded-2xl p-2.5 mb-3 text-center">
+            <div>
+              <p class="text-[10px] text-[#6e6b63]">収入</p>
+              <p class="text-xs font-extrabold text-[#1570ef] mt-0.5">${formatYen(monthInc)}</p>
+            </div>
+            <div>
+              <p class="text-[10px] text-[#6e6b63]">支出</p>
+              <p class="text-xs font-extrabold text-[#d92d20] mt-0.5">${formatYen(monthExp)}</p>
+            </div>
+            <div>
+              <p class="text-[10px] text-[#6e6b63]">合計</p>
+              <p class="text-xs font-extrabold text-[#1f1e1b] mt-0.5">${formatYen(monthInc - monthExp)}</p>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-7 gap-1 text-center text-[11px] font-bold text-[#6e6b63] mb-1.5">
+            <span class="text-[#b42318]">日</span><span>月</span><span>火</span><span>水</span><span>木</span><span>金</span><span class="text-[#1570ef]">土</span>
+          </div>
+          <div class="grid grid-cols-7 gap-1">
+            ${cells.join("")}
+          </div>
+        </section>
+
+        ${selectedDate ? `
+          <section class="card p-4 space-y-2.5">
+            <div class="flex items-center justify-between">
+              <h3 class="text-xs font-extrabold text-[#1f1e1b]">${selectedDate} の明細</h3>
+              <button type="button" id="clearCalDateBtn" class="text-[11px] text-[#6e6b63] underline">閉じる</button>
+            </div>
+            ${dayIncomes.length === 0 && dayExpenses.length === 0
+              ? `<p class="text-xs text-[#9c988e]">この日の記録はありません。</p>`
+              : `
+                ${dayIncomes.map((inc) => `
+                  <div class="py-2 border-b border-[#efede6] flex items-center justify-between">
+                    <div>
+                      <span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#e8f0fe] text-[#1570ef]">収入</span>
+                      <span class="text-xs font-bold text-[#1f1e1b] ml-1">${escapeHtml(inc.memo || inc.category)}</span>
+                    </div>
+                    <span class="text-xs font-extrabold text-[#1570ef]">+${formatYen(inc.amount)}</span>
+                  </div>
+                `).join("")}
+                ${dayExpenses.map((exp) => `
+                  <div class="py-2 border-b border-[#efede6] flex items-center justify-between">
+                    <div>
+                      <span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#f9ea9a] text-[#1f1e1b]">${escapeHtml(exp.category)}</span>
+                      <span class="text-xs font-bold text-[#1f1e1b] ml-1">${escapeHtml(exp.memo || "支出")}</span>
+                    </div>
+                    <span class="text-xs font-extrabold text-[#d92d20]">-${formatYen(exp.amount)}</span>
+                  </div>
+                `).join("")}
+              `
+            }
+          </section>
+        ` : ""}
+      `;
+    }
+
+    function renderIncomeHistoryView() {
+      const q = (state.incomeSearch || "").trim().toLowerCase();
+      const list = state.assetLogs
+        .filter((log) => {
+          if (state.incomeStartDate && log.date < state.incomeStartDate) return false;
+          if (state.incomeEndDate && log.date > state.incomeEndDate) return false;
+          if (q) {
+            const hay = `${log.asset || ""} ${log.category || ""} ${log.memo || ""} ${log.date || ""} ${log.amount || ""}`.toLowerCase();
+            if (!hay.includes(q)) return false;
+          }
+          return true;
+        })
+        .sort((a, b) => (b.date || "").localeCompare(a.date || "") || b.id.localeCompare(a.id));
+
+      return `
+        <section class="card p-4 space-y-3">
+          <div>
+            <label for="incomeHistSearchInput" class="block text-xs font-bold text-[#6e6b63] mb-1">検索（資産名・用途・メモなど）</label>
+            <input type="text" id="incomeHistSearchInput" value="${escapeAttr(state.incomeSearch)}"
+              placeholder="文字を入力して絞り込み"
+              class="w-full h-10 px-3 rounded-xl border border-[#e7e4dc] bg-[#faf9f6] text-xs text-[#1f1e1b] focus:outline-none" />
+          </div>
+          <div class="grid grid-cols-2 gap-2">
+            <div>
+              <label for="incFilterStart" class="block text-[11px] font-bold text-[#6e6b63] mb-1">開始日</label>
+              <input type="date" id="incFilterStart" value="${escapeAttr(state.incomeStartDate)}"
+                class="w-full h-9 px-2 rounded-xl border border-[#e7e4dc] bg-[#faf9f6] text-xs text-[#1f1e1b]" />
+            </div>
+            <div>
+              <label for="incFilterEnd" class="block text-[11px] font-bold text-[#6e6b63] mb-1">終了日</label>
+              <input type="date" id="incFilterEnd" value="${escapeAttr(state.incomeEndDate)}"
+                class="w-full h-9 px-2 rounded-xl border border-[#e7e4dc] bg-[#faf9f6] text-xs text-[#1f1e1b]" />
+            </div>
+          </div>
+        </section>
+
+        <section class="space-y-2">
+          <p class="text-xs font-bold text-[#6e6b63] px-1">各資産の全増減履歴（${list.length}件）</p>
+          ${list.length === 0
+            ? `<div class="card p-6 text-center text-xs text-[#9c988e]">該当する増減履歴はありません。</div>`
+            : list.map((log) => {
+                const isIn = log.type === "in";
+                return `
+                  <div class="card p-3.5 flex items-center justify-between gap-2">
+                    <div class="min-w-0">
+                      <div class="flex items-center gap-1.5 mb-0.5">
+                        <span class="text-[11px] font-bold px-2 py-0.5 rounded-full bg-[#f4f3ef] text-[#1f1e1b]">${escapeHtml(log.asset)}</span>
+                        <span class="text-[11px] text-[#6e6b63]">${escapeHtml(log.category || (isIn ? "入金" : "出金"))}</span>
+                      </div>
+                      <p class="text-xs font-bold text-[#1f1e1b] truncate">${escapeHtml(log.memo || "残高増減")}</p>
+                      <p class="text-[11px] text-[#9c988e]">${escapeHtml(log.date)}</p>
+                    </div>
+                    <span class="text-sm font-extrabold shrink-0 ${isIn ? "text-[#1570ef]" : "text-[#d92d20]"}">
+                      ${isIn ? "+" : "-"}${formatYen(log.amount)}
+                    </span>
+                  </div>
+                `;
+              }).join("")
+          }
+        </section>
+      `;
+    }
+
+    function renderEditExpenseModal() {
+      const exp = state.expenses.find((e) => e.id === state.editingExpenseId);
+      if (!exp) return "";
+
+      return `
+        <div class="sheet-backdrop" id="editExpenseBackdrop">
+          <div class="sheet-panel p-5" onclick="event.stopPropagation()">
+            <div class="flex items-center justify-between mb-4">
+              <h2 class="text-base font-extrabold text-[#1f1e1b]">支出履歴を編集</h2>
+              <button type="button" id="closeEditExpenseBtn" class="w-8 h-8 rounded-full bg-[#efede6] text-[#1f1e1b] font-bold flex items-center justify-center">✕</button>
+            </div>
+            <form id="editExpenseForm" class="space-y-3">
+              <div>
+                <label class="block text-xs font-bold text-[#6e6b63] mb-1">金額</label>
+                <input type="number" id="editExpAmount" min="1" step="1" value="${Number(exp.amount) || 0}" required
+                  class="w-full h-11 px-3 rounded-xl border border-[#e7e4dc] bg-white text-base font-bold text-[#1f1e1b]" />
+              </div>
+              <div class="grid grid-cols-2 gap-2">
+                <div>
+                  <label class="block text-xs font-bold text-[#6e6b63] mb-1">カテゴリー</label>
+                  <select id="editExpCategory" class="w-full h-10 px-2.5 rounded-xl border border-[#e7e4dc] bg-white text-xs font-semibold">
+                    ${CATEGORIES.map((c) => `<option value="${c}" ${exp.category === c ? "selected" : ""}>${c}</option>`).join("")}
+                  </select>
+                </div>
+                <div>
+                  <label class="block text-xs font-bold text-[#6e6b63] mb-1">支払い方法</label>
+                  <select id="editExpPayment" class="w-full h-10 px-2.5 rounded-xl border border-[#e7e4dc] bg-white text-xs font-semibold">
+                    ${PAYMENT_METHODS.map((p) => `<option value="${p}" ${exp.paymentMethod === p ? "selected" : ""}>${p}</option>`).join("")}
+                  </select>
+                </div>
+              </div>
+              <div class="grid grid-cols-2 gap-2">
+                <div>
+                  <label class="block text-xs font-bold text-[#6e6b63] mb-1">特定用途</label>
+                  <select id="editExpSpecial" class="w-full h-10 px-2.5 rounded-xl border border-[#e7e4dc] bg-white text-xs font-semibold">
+                    <option value="" ${!exp.specialPurpose ? "selected" : ""}>なし（選択しない）</option>
+                    <option value="お小遣い" ${exp.specialPurpose === "お小遣い" ? "selected" : ""}>お小遣い</option>
+                    <option value="学食代" ${exp.specialPurpose === "学食代" ? "selected" : ""}>学食代</option>
+                  </select>
+                </div>
+                <div>
+                  <label class="block text-xs font-bold text-[#6e6b63] mb-1">日付</label>
+                  <input type="date" id="editExpDate" value="${escapeAttr(exp.date)}"
+                    class="w-full h-10 px-2.5 rounded-xl border border-[#e7e4dc] bg-white text-xs font-semibold" />
+                </div>
+              </div>
+              <div>
+                <label class="block text-xs font-bold text-[#6e6b63] mb-1">メモ</label>
+                <input type="text" id="editExpMemo" value="${escapeAttr(exp.memo || "")}"
+                  class="w-full h-10 px-3 rounded-xl border border-[#e7e4dc] bg-white text-xs" />
+              </div>
+              <button type="submit" class="btn-primary-dark w-full py-3 text-sm">変更を保存する</button>
+            </form>
+          </div>
+        </div>
+      `;
+    }
+
+    // ==================== 【資産】 ====================
+    function renderAssetsTab() {
+      if (state.selectedAssetDetail) {
+        const assetName = state.selectedAssetDetail;
+        const balance = Number(state.assets[assetName]) || 0;
+        const q = (state.assetDetailSearch || "").trim().toLowerCase();
+
+        const logs = state.assetLogs
+          .filter((l) => l.asset === assetName)
+          .filter((l) => {
+            if (!q) return true;
+            const hay = `${l.memo || ""} ${l.category || ""} ${l.date || ""} ${l.amount || ""}`.toLowerCase();
+            return hay.includes(q);
+          })
+          .sort((a, b) => (b.date || "").localeCompare(a.date || "") || b.id.localeCompare(a.id));
+
+        return `
+          <section class="card overflow-hidden">
+            <div class="p-4 bg-[#23221f] text-white">
+              <div class="flex items-center justify-between mb-3">
+                <button type="button" id="backToAssetsListBtn" class="px-3 py-1.5 rounded-full bg-white/15 text-xs font-bold">＜ 戻る</button>
+                <span class="text-xs font-bold opacity-80">資産詳細</span>
+                <button type="button" id="openAssetAdjustPlusBtn" class="w-8 h-8 rounded-full bg-[#f9ea9a] text-[#1f1e1b] font-extrabold text-lg flex items-center justify-center shadow-xs" title="残高調整">＋</button>
+              </div>
+              <p class="text-xs text-white/75">${escapeHtml(assetName)}</p>
+              <p class="text-2xl font-extrabold mt-0.5">${formatYen(balance)}</p>
+            </div>
+
+            <div class="p-4 space-y-3">
+              <div>
+                <input type="text" id="assetDetailSearchInput" value="${escapeAttr(state.assetDetailSearch)}"
+                  placeholder="履歴を検索（文字を入力して絞り込み）"
+                  class="w-full h-10 px-3 rounded-xl border border-[#e7e4dc] bg-[#faf9f6] text-xs text-[#1f1e1b] focus:outline-none" />
+              </div>
+
+              <div class="divide-y divide-[#efede6]">
+                ${logs.length === 0
+                  ? `<p class="text-xs text-[#9c988e] py-4 text-center">該当する履歴はありません。</p>`
+                  : logs.map((l) => {
+                      const isIn = l.type === "in";
+                      return `
+                        <div class="py-3 flex items-center justify-between gap-2">
+                          <div class="min-w-0">
+                            <p class="text-xs font-bold text-[#1f1e1b] truncate">${escapeHtml(l.memo || l.category || "残高調整")}</p>
+                            <p class="text-[11px] text-[#9c988e] mt-0.5">${escapeHtml(l.date)}</p>
+                          </div>
+                          <span class="text-sm font-extrabold shrink-0 ${isIn ? "text-[#1570ef]" : "text-[#d92d20]"}">
+                            ${isIn ? "+" : "-"}${formatYen(l.amount)}
+                          </span>
+                        </div>
+                      `;
+                    }).join("")
+                }
+              </div>
+            </div>
+          </section>
+        `;
+      }
+
+      const icons = {
+        "十六銀行": "🏦",
+        "三井住友銀行": "🏛️",
+        "現金": "💴",
+        "交通系IC": "🚆",
+        "PayPay": "📱",
+        "キャンパスペイ": "🎓"
+      };
+
+      return `
+        <section class="card p-4">
+          <p class="text-xs font-semibold text-[#6e6b63]">総資産残高</p>
+          <p class="text-3xl font-extrabold text-[#1f1e1b] mt-1">${formatYen(getTotalAssets())}</p>
+          <p class="text-[11px] text-[#9c988e] mt-1">各資産をタップして明細・残高調整へ</p>
+        </section>
+
+        <section class="space-y-2">
+          ${ASSETS_LIST.map((name) => {
+            const bal = Number(state.assets[name]) || 0;
+            return `
+              <button type="button" data-select-asset="${escapeAttr(name)}"
+                class="card w-full px-4 py-3 flex items-center justify-between gap-3 text-left hover:border-[#d6d1c4] transition">
+                <div class="flex items-center gap-3 min-w-0">
+                  <div class="w-9 h-9 rounded-xl bg-[#f4f3ef] flex items-center justify-center text-base shrink-0">${icons[name] || "💼"}</div>
+                  <span class="text-sm font-bold text-[#1f1e1b] truncate">${escapeHtml(name)}</span>
+                </div>
+                <div class="flex items-center gap-2 shrink-0">
+                  <span class="text-sm font-extrabold text-[#1f1e1b]">${formatYen(bal)}</span>
+                  <span class="text-[#9c988e] text-sm">›</span>
+                </div>
+              </button>
+            `;
+          }).join("")}
+        </section>
+      `;
+    }
+
+    function renderAssetAdjustModal() {
+      const assetName = state.selectedAssetDetail;
+      const balance = Number(state.assets[assetName]) || 0;
+      const isIn = state.assetAdjustType !== "out";
+
+      return `
+        <div class="sheet-backdrop" id="assetAdjustBackdrop">
+          <div class="sheet-panel p-5" onclick="event.stopPropagation()">
+            <div class="flex items-center justify-between mb-4">
+              <div>
+                <p class="text-xs font-bold text-[#6e6b63]">資産残高の調整</p>
+                <h2 class="text-lg font-extrabold text-[#1f1e1b]">${escapeHtml(assetName)}</h2>
+              </div>
+              <button type="button" id="closeAssetAdjustBtn" class="w-8 h-8 rounded-full bg-[#efede6] text-[#1f1e1b] font-bold flex items-center justify-center">✕</button>
+            </div>
+
+            <div class="card p-4 mb-4 text-center">
+              <p class="text-xs text-[#6e6b63]">現在の残高</p>
+              <p class="text-2xl font-extrabold text-[#1f1e1b] mt-1">${formatYen(balance)}</p>
+            </div>
+
+            <form id="assetAdjustForm" class="space-y-3">
+              <div class="grid grid-cols-2 gap-2">
+                <button type="button" id="adjTypeInBtn"
+                  class="py-2.5 rounded-xl text-xs font-extrabold border ${isIn ? "bg-[#23221f] text-white border-[#23221f]" : "bg-white text-[#1f1e1b] border-[#e7e4dc]"}">+ 増やす</button>
+                <button type="button" id="adjTypeOutBtn"
+                  class="py-2.5 rounded-xl text-xs font-extrabold border ${!isIn ? "bg-[#23221f] text-white border-[#23221f]" : "bg-white text-[#1f1e1b] border-[#e7e4dc]"}">- 減らす</button>
+              </div>
+
+              <div>
+                <input type="number" id="adjAmountInput" min="1" step="1" placeholder="金額（例：5000）" required
+                  class="w-full h-11 px-3 rounded-xl border border-[#e7e4dc] bg-white text-sm font-bold text-[#1f1e1b]" />
+              </div>
+
+              <div>
+                <input type="text" id="adjMemoInput" placeholder="用途（例：ATM引き出し、チャージ、仕送り）"
+                  class="w-full h-11 px-3 rounded-xl border border-[#e7e4dc] bg-white text-sm text-[#1f1e1b]" />
+              </div>
+
+              <button type="submit" class="btn-primary-dark w-full py-3.5 text-sm">残高を更新</button>
+            </form>
+          </div>
+        </div>
+      `;
+    }
+
+    // ==================== 【収入・シフト・勤務先設定】 ====================
+    function renderIncomeTab() {
+      const ym = state.incomeMonth || getCurrentMonthStr();
+      const [year, month] = ym.split("-").map(Number);
+
+      // 対象月（または年）のシフト集計
+      const monthShifts = state.shifts.filter((s) => {
+        if (state.incomeViewMode === "year") {
+          return (s.date || "").startsWith(`${year}-`);
+        }
+        return (s.date || "").startsWith(ym);
+      });
+
+      let totalMinutes = 0;
+      let workedPay = 0;
+      let plannedPay = 0;
+
+      const wpStatsMap = {};
+      state.workplaces.forEach((wp) => {
+        wpStatsMap[wp.id] = { wp, minutes: 0, workedAmount: 0, plannedAmount: 0 };
+      });
+
+      monthShifts.forEach((sh) => {
+        const wp = state.workplaces.find((w) => w.id === sh.workplaceId);
+        if (!wp) return;
+        const m = calcShiftMetrics(sh.start, sh.end, wp.hourlyWage, wp.commuteAllowance);
+        totalMinutes += m.minutes;
+        if (sh.status === "planned") {
+          plannedPay += m.totalPay;
+          if (wpStatsMap[wp.id]) {
+            wpStatsMap[wp.id].minutes += m.minutes;
+            wpStatsMap[wp.id].plannedAmount += m.totalPay;
+          }
+        } else {
+          workedPay += m.totalPay;
+          if (wpStatsMap[wp.id]) {
+            wpStatsMap[wp.id].minutes += m.minutes;
+            wpStatsMap[wp.id].workedAmount += m.totalPay;
+          }
+        }
+      });
+
+      const hTotal = Math.floor(totalMinutes / 60);
+      const mTotal = totalMinutes % 60;
+      const goal = Number(state.incomeMonthlyGoal) || 50000;
+      const pct = Math.min(100, Math.round((workedPay / Math.max(1, goal)) * 100));
+
+      const today = getTodayStr();
+
+      return `
+        <section class="card p-4">
+          <div class="flex items-center justify-between mb-3">
+            <div class="flex items-center gap-2">
+              <button type="button" id="incPrevMonthBtn" class="w-8 h-8 rounded-full bg-[#f4f3ef] font-bold text-sm">＜</button>
+              <h2 class="text-sm font-extrabold text-[#1f1e1b]">${state.incomeViewMode === "year" ? `${year}年` : `${year}年${month}月`}</h2>
+              <button type="button" id="incNextMonthBtn" class="w-8 h-8 rounded-full bg-[#f4f3ef] font-bold text-sm">＞</button>
+            </div>
+
+            <div class="flex items-center gap-1.5">
+              <div class="bg-[#efede6] p-0.5 rounded-xl flex text-xs font-bold">
+                <button type="button" data-inc-mode="month" class="px-2.5 py-1 rounded-lg ${state.incomeViewMode === "month" ? "bg-[#f9ea9a] text-[#1f1e1b]" : "text-[#6e6b63]"}">月</button>
+                <button type="button" data-inc-mode="year" class="px-2.5 py-1 rounded-lg ${state.incomeViewMode === "year" ? "bg-[#f9ea9a] text-[#1f1e1b]" : "text-[#6e6b63]"}">年</button>
+              </div>
+              <button type="button" id="openWorkplaceSettingsBtn" class="w-8 h-8 rounded-full bg-[#f4f3ef] border border-[#e7e4dc] flex items-center justify-center text-sm" title="勤務先設定">⚙️</button>
+            </div>
+          </div>
+
+          <div class="flex items-center justify-between gap-2 mb-3">
+            <span class="text-xs text-[#6e6b63]">勤務時間: <strong class="text-[#1f1e1b]">${hTotal}h${String(mTotal).padStart(2, "0")}m</strong></span>
+            <button type="button" id="editIncomeGoalBtn" class="px-2.5 py-1 rounded-full bg-[#f9ea9a] text-[11px] font-bold text-[#1f1e1b]">
+              月間目標 ${formatYen(goal)} ✏️
+            </button>
+          </div>
+
+          <div class="p-4 rounded-2xl bg-[#faf9f6] border border-[#e7e4dc] text-center">
+            <p class="text-xs font-bold text-[#6e6b63]">実績給料（確定シフト）</p>
+            <p class="text-2xl font-extrabold text-[#1f1e1b] mt-1">${formatYen(workedPay)}</p>
+            <p class="text-xs font-bold text-[#6e6b63] mt-1.5">予定分（未勤務シフト）: <span class="text-[#1f1e1b]">${formatYen(plannedPay)}</span></p>
+            <div class="w-full h-2.5 bg-[#e7e4dc] rounded-full overflow-hidden mt-3">
+              <div class="h-full bg-[#23221f] rounded-full" style="width:${pct}%"></div>
+            </div>
+            <p class="text-[11px] text-[#9c988e] mt-1">目標達成率 ${pct}%（翌月支払いのシフト分は支払対象月に計上）</p>
+          </div>
+
+          <div class="mt-3 divide-y divide-[#efede6]">
+            ${Object.values(wpStatsMap).map((st) => {
+              const wh = Math.floor(st.minutes / 60);
+              const wm = st.minutes % 60;
+              return `
+                <div class="py-2.5 flex items-center justify-between gap-2">
+                  <div>
+                    <p class="text-xs font-extrabold text-[#1f1e1b]">${escapeHtml(st.wp.name)}</p>
+                    <p class="text-[11px] text-[#9c988e]">勤務 ${wh}h${String(wm).padStart(2, "0")}m ・ ${st.wp.payTiming === "next_month" ? "翌月払い" : "当月払い"}</p>
+                  </div>
+                  <div class="text-right">
+                    <p class="text-xs font-extrabold text-[#1f1e1b]">実績 ${formatYen(st.workedAmount)}</p>
+                    <p class="text-[11px] text-[#6e6b63]">予定 ${formatYen(st.plannedAmount)}</p>
+                  </div>
+                </div>
+              `;
+            }).join("")}
+          </div>
+        </section>
+
+        <section class="card p-4">
+          <h3 class="text-sm font-extrabold text-[#1f1e1b] mb-3">シフトを入力</h3>
+          <form id="shiftForm" class="space-y-3">
+            <div class="grid grid-cols-2 gap-2">
+              <div>
+                <label for="shiftWpSelect" class="block text-xs font-bold text-[#6e6b63] mb-1">勤務先</label>
+                <select id="shiftWpSelect" class="w-full h-10 px-2.5 rounded-xl border border-[#e7e4dc] bg-[#faf9f6] text-xs font-bold">
+                  ${state.workplaces.map((w) => `<option value="${escapeAttr(w.id)}">${escapeHtml(w.name)}</option>`).join("")}
+                </select>
+              </div>
+              <div>
+                <label for="shiftDateInput" class="block text-xs font-bold text-[#6e6b63] mb-1">日付</label>
+                <input type="date" id="shiftDateInput" value="${today}" required
+                  class="w-full h-10 px-2.5 rounded-xl border border-[#e7e4dc] bg-[#faf9f6] text-xs font-bold" />
+              </div>
+            </div>
+
+            <div>
+              <p class="text-xs font-bold text-[#6e6b63] mb-1">勤務時間（開始・終了）</p>
+              <div class="grid grid-cols-2 gap-2 w-full">
+                <div class="min-w-0">
+                  <span class="block text-[11px] text-[#9c988e] mb-0.5">開始</span>
+                  <input type="time" id="shiftStartInput" value="18:00" required
+                    class="w-full h-10 px-2.5 rounded-xl border border-[#e7e4dc] bg-[#faf9f6] text-xs font-bold text-[#1f1e1b]" />
+                </div>
+                <div class="min-w-0">
+                  <span class="block text-[11px] text-[#9c988e] mb-0.5">終了</span>
+                  <input type="time" id="shiftEndInput" value="23:00" required
+                    class="w-full h-10 px-2.5 rounded-xl border border-[#e7e4dc] bg-[#faf9f6] text-xs font-bold text-[#1f1e1b]" />
+                </div>
+              </div>
+            </div>
+
+            <div>
+              <label for="shiftStatusSelect" class="block text-xs font-bold text-[#6e6b63] mb-1">区分</label>
+              <select id="shiftStatusSelect" class="w-full h-10 px-2.5 rounded-xl border border-[#e7e4dc] bg-[#faf9f6] text-xs font-bold">
+                <option value="worked">勤務済み（実績）</option>
+                <option value="planned">シフト予定（まだ働いてない予定分）</option>
+              </select>
+            </div>
+
+            <button type="submit" class="btn-primary-dark w-full py-3 text-sm">シフトを追加する</button>
+          </form>
+
+          ${state.shifts.length > 0 ? `
+            <div class="mt-4 pt-3 border-t border-[#efede6] space-y-2">
+              <p class="text-xs font-bold text-[#6e6b63]">登録済みシフト一覧</p>
+              ${state.shifts.slice().sort((a, b) => (b.date || "").localeCompare(a.date || "")).map((sh) => {
+                const wp = state.workplaces.find((w) => w.id === sh.workplaceId) || { name: "勤務先", hourlyWage: 1200, commuteAllowance: 0, payTiming: "same_month" };
+                const m = calcShiftMetrics(sh.start, sh.end, wp.hourlyWage, wp.commuteAllowance);
+                const payYm = getTargetIncomeMonth(sh.date, wp.payTiming);
+                const isPlanned = sh.status === "planned";
+                return `
+                  <div class="p-2.5 rounded-xl bg-[#faf9f6] border border-[#e7e4dc] flex items-center justify-between gap-2">
+                    <div class="min-w-0">
+                      <div class="flex items-center gap-1.5 flex-wrap">
+                        <span class="text-xs font-extrabold text-[#1f1e1b]">${escapeHtml(wp.name)}</span>
+                        <span class="text-[10px] font-bold px-2 py-0.5 rounded-full ${isPlanned ? "bg-[#f9ea9a] text-[#1f1e1b]" : "bg-[#e8f0fe] text-[#1570ef]"}">${isPlanned ? "予定分" : "実績"}</span>
+                        <span class="text-[10px] text-[#6e6b63]">${payYm}収入</span>
+                      </div>
+                      <p class="text-[11px] text-[#6e6b63] mt-0.5">${escapeHtml(sh.date)} ${escapeHtml(sh.start)}〜${escapeHtml(sh.end)}（${m.hoursText}）</p>
+                    </div>
+                    <div class="flex items-center gap-2 shrink-0">
+                      <span class="text-xs font-extrabold text-[#1f1e1b]">${formatYen(m.totalPay)}</span>
+                      <button type="button" data-delete-shift="${escapeAttr(sh.id)}" class="text-[11px] font-bold text-[#b42318] px-2 py-1 rounded-lg bg-[#fceaea]">削除</button>
+                    </div>
+                  </div>
+                `;
+              }).join("")}
+            </div>
+          ` : ""}
+        </section>
+
+        <section class="card p-4">
+          <h3 class="text-sm font-extrabold text-[#1f1e1b] mb-3">臨時・その他収入を追加</h3>
+          <form id="extraIncomeForm" class="space-y-3">
+            <div class="grid grid-cols-2 gap-2">
+              <div>
+                <label for="extraIncAmount" class="block text-xs font-bold text-[#6e6b63] mb-1">金額</label>
+                <input type="number" id="extraIncAmount" min="1" step="1" placeholder="0" required
+                  class="w-full h-10 px-3 rounded-xl border border-[#e7e4dc] bg-[#faf9f6] text-sm font-bold text-[#1f1e1b]" />
+              </div>
+              <div>
+                <label for="extraIncAsset" class="block text-xs font-bold text-[#6e6b63] mb-1">入金先（資産連動）</label>
+                <select id="extraIncAsset" class="w-full h-10 px-2.5 rounded-xl border border-[#e7e4dc] bg-[#faf9f6] text-xs font-bold">
+                  ${ASSETS_LIST.map((a) => `<option value="${escapeAttr(a)}">${escapeHtml(a)}</option>`).join("")}
+                </select>
+              </div>
+            </div>
+
+            <div>
+              <label for="extraIncDate" class="block text-xs font-bold text-[#6e6b63] mb-1">日付</label>
+              <input type="date" id="extraIncDate" value="${today}" required
+                class="w-full h-10 px-3 rounded-xl border border-[#e7e4dc] bg-[#faf9f6] text-xs font-bold text-[#1f1e1b]" />
+            </div>
+
+            <div>
+              <label for="extraIncMemo" class="block text-xs font-bold text-[#6e6b63] mb-1">メモ</label>
+              <input type="text" id="extraIncMemo" placeholder="例：バイト代、臨時収入など"
+                class="w-full h-10 px-3 rounded-xl border border-[#e7e4dc] bg-[#faf9f6] text-xs text-[#1f1e1b]" />
+            </div>
+
+            <button type="submit" class="btn-primary-dark w-full py-3 text-sm">収入を追加する</button>
+          </form>
+        </section>
+      `;
+    }
+
+    function renderWorkplaceModal() {
+      const editingWp = state.editingWorkplaceId
+        ? state.workplaces.find((w) => w.id === state.editingWorkplaceId)
+        : null;
+
+      return `
+        <div class="sheet-backdrop" id="workplaceBackdrop">
+          <div class="sheet-panel p-5" onclick="event.stopPropagation()">
+            <div class="flex items-center justify-between mb-4">
+              <h2 class="text-base font-extrabold text-[#1f1e1b]">勤務先設定（複数社対応）</h2>
+              <button type="button" id="closeWorkplaceBtn" class="w-8 h-8 rounded-full bg-[#efede6] text-[#1f1e1b] font-bold flex items-center justify-center">✕</button>
+            </div>
+
+            <div class="space-y-2 mb-4">
+              ${state.workplaces.map((w) => `
+                <div class="card p-3 flex items-center justify-between gap-2">
+                  <div>
+                    <p class="text-xs font-extrabold text-[#1f1e1b]">${escapeHtml(w.name)}</p>
+                    <p class="text-[11px] text-[#6e6b63]">時給 ${formatYen(w.hourlyWage)} ・ 交通費 ${formatYen(w.commuteAllowance || 0)}/回 ・ 深夜+25% ・ ${w.payTiming === "next_month" ? "翌月払い" : "当月払い"}</p>
+                  </div>
+                  <div class="flex items-center gap-1.5">
+                    <button type="button" data-edit-wp="${escapeAttr(w.id)}" class="px-2.5 py-1 rounded-lg bg-[#f9ea9a] text-[11px] font-bold text-[#1f1e1b]">編集</button>
+                    ${state.workplaces.length > 1 ? `<button type="button" data-del-wp="${escapeAttr(w.id)}" class="px-2 py-1 rounded-lg bg-[#fceaea] text-[11px] font-bold text-[#b42318]">削除</button>` : ""}
+                  </div>
+                </div>
+              `).join("")}
+            </div>
+
+            <form id="workplaceForm" class="card p-4 space-y-3">
+              <h3 class="text-xs font-extrabold text-[#1f1e1b]">${editingWp ? `${escapeHtml(editingWp.name)} を編集` : "新しい勤務先を追加"}</h3>
+
+              <div>
+                <label for="wpNameInput" class="block text-xs font-bold text-[#6e6b63] mb-1">勤務先名</label>
+                <input type="text" id="wpNameInput" required value="${escapeAttr(editingWp ? editingWp.name : "")}" placeholder="例：スシロー、ヤマト運輸"
+                  class="w-full h-10 px-3 rounded-xl border border-[#e7e4dc] bg-[#faf9f6] text-xs font-bold" />
+              </div>
+
+              <div class="grid grid-cols-2 gap-2">
+                <div>
+                  <label for="wpWageInput" class="block text-xs font-bold text-[#6e6b63] mb-1">基本時給（円）</label>
+                  <input type="number" id="wpWageInput" min="1" step="1" required value="${editingWp ? Number(editingWp.hourlyWage) || 1200 : 1200}"
+                    class="w-full h-10 px-3 rounded-xl border border-[#e7e4dc] bg-[#faf9f6] text-xs font-bold" />
+                </div>
+                <div>
+                  <label for="wpCommuteInput" class="block text-xs font-bold text-[#6e6b63] mb-1">交通費（1回あたり・円）</label>
+                  <input type="number" id="wpCommuteInput" min="0" step="1" value="${editingWp ? Number(editingWp.commuteAllowance) || 0 : 0}"
+                    class="w-full h-10 px-3 rounded-xl border border-[#e7e4dc] bg-[#faf9f6] text-xs font-bold" />
+                </div>
+              </div>
+
+              <div class="grid grid-cols-2 gap-2">
+                <div>
+                  <label for="wpPayTimingSelect" class="block text-xs font-bold text-[#6e6b63] mb-1">給料支払タイミング</label>
+                  <select id="wpPayTimingSelect" class="w-full h-10 px-2.5 rounded-xl border border-[#e7e4dc] bg-[#faf9f6] text-xs font-bold">
+                    <option value="next_month" ${editingWp && editingWp.payTiming === "next_month" ? "selected" : (!editingWp ? "selected" : "")}>翌月支払い（翌月の収入に計上）</option>
+                    <option value="same_month" ${editingWp && editingWp.payTiming === "same_month" ? "selected" : ""}>当月支払い</option>
+                  </select>
+                </div>
+                <div>
+                  <label for="wpAssetSelect" class="block text-xs font-bold text-[#6e6b63] mb-1">振込先資産</label>
+                  <select id="wpAssetSelect" class="w-full h-10 px-2.5 rounded-xl border border-[#e7e4dc] bg-[#faf9f6] text-xs font-bold">
+                    ${ASSETS_LIST.map((a) => `<option value="${escapeAttr(a)}" ${editingWp && editingWp.defaultAsset === a ? "selected" : ""}>${escapeHtml(a)}</option>`).join("")}
+                  </select>
+                </div>
+              </div>
+
+              <p class="text-[11px] text-[#6e6b63]">※ 22:00〜翌5:00の時間帯は自動的に深夜手当（+25%）が加算計算されます。</p>
+
+              <div class="flex gap-2">
+                ${editingWp ? `<button type="button" id="cancelWpEditBtn" class="px-4 py-3 rounded-xl border border-[#e7e4dc] text-xs font-bold">新規追加に切替</button>` : ""}
+                <button type="submit" class="btn-primary-dark flex-1 py-3 text-sm">${editingWp ? "勤務先を更新" : "勤務先を保存"}</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      `;
+    }
+
+    // ==================== 【振り返り】 ====================
+    function renderReviewTab() {
+      const curYm = getCurrentMonthStr();
+      const isCustom = state.reviewPeriodMode === "custom";
+      const startD = isCustom ? (state.reviewStartDate || `${curYm}-01`) : `${curYm}-01`;
+      const endD = isCustom ? (state.reviewEndDate || getTodayStr()) : `${curYm}-31`;
+
+      const periodExpenses = state.expenses.filter((e) => (e.date || "") >= startD && (e.date || "") <= endD);
+      const periodIncomes = state.assetLogs.filter((l) => l.type === "in" && l.category !== "残高調整" && (l.date || "") >= startD && (l.date || "") <= endD);
+
+      const expSum = periodExpenses.reduce((s, e) => s + (Number(e.amount) || 0), 0);
+      const incSum = periodIncomes.reduce((s, l) => s + (Number(l.amount) || 0), 0);
+
+      const catTotals = {};
+      CATEGORIES.forEach((c) => { catTotals[c] = 0; });
+      periodExpenses.forEach((e) => {
+        const c = CATEGORIES.includes(e.category) ? e.category : "その他";
+        catTotals[c] += Number(e.amount) || 0;
+      });
+
+      return `
+        <section class="card p-4 space-y-3">
+          <div class="flex items-center justify-between">
+            <h2 class="text-sm font-extrabold text-[#1f1e1b]">収支の振り返り</h2>
+            <div class="bg-[#efede6] p-0.5 rounded-xl flex text-xs font-bold">
+              <button type="button" data-rev-mode="month" class="px-2.5 py-1 rounded-lg ${!isCustom ? "bg-[#f9ea9a] text-[#1f1e1b]" : "text-[#6e6b63]"}">今月</button>
+              <button type="button" data-rev-mode="custom" class="px-2.5 py-1 rounded-lg ${isCustom ? "bg-[#f9ea9a] text-[#1f1e1b]" : "text-[#6e6b63]"}">特定期間</button>
+            </div>
+          </div>
+
+          ${isCustom ? `
+            <div class="grid grid-cols-2 gap-2">
+              <div>
+                <label for="revStartInput" class="block text-[11px] font-bold text-[#6e6b63] mb-1">開始日</label>
+                <input type="date" id="revStartInput" value="${escapeAttr(startD)}"
+                  class="w-full h-9 px-2 rounded-xl border border-[#e7e4dc] bg-[#faf9f6] text-xs" />
+              </div>
+              <div>
+                <label for="revEndInput" class="block text-[11px] font-bold text-[#6e6b63] mb-1">終了日</label>
+                <input type="date" id="revEndInput" value="${escapeAttr(endD)}"
+                  class="w-full h-9 px-2 rounded-xl border border-[#e7e4dc] bg-[#faf9f6] text-xs" />
+              </div>
+            </div>
+          ` : `<p class="text-xs text-[#6e6b63]">対象期間：${curYm.replace("-", "年")}月</p>`}
+
+          <div class="grid grid-cols-3 gap-2 pt-1 text-center">
+            <div class="p-2.5 rounded-2xl bg-[#faf9f6] border border-[#e7e4dc]">
+              <p class="text-[10px] text-[#6e6b63]">収入</p>
+              <p class="text-xs font-extrabold text-[#1570ef] mt-0.5">${formatYen(incSum)}</p>
+            </div>
+            <div class="p-2.5 rounded-2xl bg-[#faf9f6] border border-[#e7e4dc]">
+              <p class="text-[10px] text-[#6e6b63]">総支出</p>
+              <p class="text-xs font-extrabold text-[#d92d20] mt-0.5">${formatYen(expSum)}</p>
+            </div>
+            <div class="p-2.5 rounded-2xl bg-[#faf9f6] border border-[#e7e4dc]">
+              <p class="text-[10px] text-[#6e6b63]">収支差額</p>
+              <p class="text-xs font-extrabold text-[#1f1e1b] mt-0.5">${formatYen(incSum - expSum)}</p>
+            </div>
+          </div>
+        </section>
+
+        <section class="card p-4 space-y-3">
+          <h3 class="text-xs font-extrabold text-[#6e6b63]">カテゴリー別内訳</h3>
+          ${CATEGORIES.map((cat) => {
+            const val = catTotals[cat] || 0;
+            const ratio = expSum > 0 ? Math.round((val / expSum) * 100) : 0;
+            return `
+              <div>
+                <div class="flex items-center justify-between text-xs mb-1">
+                  <span class="font-bold text-[#1f1e1b]">${escapeHtml(cat)}</span>
+                  <span class="font-bold text-[#1f1e1b]">${formatYen(val)} <span class="text-[#9c988e]">(${ratio}%)</span></span>
+                </div>
+                <div class="w-full h-2 bg-[#efede6] rounded-full overflow-hidden">
+                  <div class="h-full bg-[#23221f] rounded-full" style="width:${ratio}%"></div>
+                </div>
+              </div>
+            `;
+          }).join("")}
+        </section>
+      `;
+    }
+
+    function escapeHtml(str) {
+      return String(str ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+
+    function escapeAttr(str) {
+      return escapeHtml(str).replace(/'/g, "&#39;");
+    }
+
+    // ==================== イベント登録 ====================
+    function attachEventListeners() {
+      // ナビゲーションタブ
+      document.querySelectorAll("[data-nav-tab]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          switchTab(btn.getAttribute("data-nav-tab"));
+        });
+      });
+
+      // ホーム：支出を記録シート開閉
+      const openExpBtn = document.getElementById("homeRecordExpenseBtn");
+      if (openExpBtn) {
+        openExpBtn.addEventListener("click", () => {
+          state.homeExpenseSheetOpen = true;
+          saveState();
+          render();
+        });
+      }
+      const closeExpBtn = document.getElementById("closeExpenseSheetBtn");
+      const expBackdrop = document.getElementById("expenseSheetBackdrop");
+      if (closeExpBtn) closeExpBtn.addEventListener("click", () => {
+        state.homeExpenseSheetOpen = false;
+        saveState();
+        render();
+      });
+      if (expBackdrop) expBackdrop.addEventListener("click", () => {
+        state.homeExpenseSheetOpen = false;
+        saveState();
+        render();
+      });
+
+      // 支出を記録フォーム内の選択チップ
+      let selectedCat = CATEGORIES[0];
+      let selectedPm = PAYMENT_METHODS[0];
+      let selectedSpecial = "";
+
+      document.querySelectorAll("[data-exp-cat]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          selectedCat = btn.getAttribute("data-exp-cat");
+          document.querySelectorAll("[data-exp-cat]").forEach((b) => b.classList.toggle("active-dark", b === btn));
+        });
+      });
+      document.querySelectorAll("[data-exp-pm]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          selectedPm = btn.getAttribute("data-exp-pm");
+          document.querySelectorAll("[data-exp-pm]").forEach((b) => b.classList.toggle("active-dark", b === btn));
+        });
+      });
+      document.querySelectorAll("[data-exp-special]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const val = btn.getAttribute("data-exp-special");
+          if (selectedSpecial === val) {
+            selectedSpecial = "";
+            btn.classList.remove("active-yellow");
+          } else {
+            selectedSpecial = val;
+            document.querySelectorAll("[data-exp-special]").forEach((b) => b.classList.toggle("active-yellow", b === btn));
+          }
+        });
+      });
+      const clearSpecBtn = document.getElementById("clearSpecialPurposeBtn");
+      if (clearSpecBtn) {
+        clearSpecBtn.addEventListener("click", () => {
+          selectedSpecial = "";
+          document.querySelectorAll("[data-exp-special]").forEach((b) => b.classList.remove("active-yellow"));
+        });
+      }
+
+      const homeExpForm = document.getElementById("homeExpenseForm");
+      if (homeExpForm) {
+        homeExpForm.addEventListener("submit", (e) => {
+          e.preventDefault();
+          const amt = Number(document.getElementById("expAmountInput").value);
+          if (!amt || amt <= 0) return;
+          const dateVal = document.getElementById("expDateInput").value || getTodayStr();
+          const memoVal = document.getElementById("expMemoInput").value.trim();
+          const deductAsset = Boolean(document.getElementById("expDeductAsset").checked);
+
+          const newExp = {
+            id: `e_${Date.now()}`,
+            amount: amt,
+            category: selectedCat,
+            paymentMethod: selectedPm,
+            deductAsset,
+            specialPurpose: selectedSpecial,
+            date: dateVal,
+            memo: memoVal
+          };
+          state.expenses.unshift(newExp);
+
+          if (selectedSpecial === "お小遣い") {
+            state.pocketUsed = (Number(state.pocketUsed) || 0) + amt;
+            state.specialUsageLogs.unshift({
+              id: `su_${Date.now()}`,
+              fund: "pocket",
+              date: dateVal,
+              title: memoVal || `${selectedCat}（お小遣い）`,
+              amount: amt
+            });
+          } else if (selectedSpecial === "学食代") {
+            state.mealUsed = (Number(state.mealUsed) || 0) + amt;
+            state.specialUsageLogs.unshift({
+              id: `su_${Date.now()}`,
+              fund: "meal",
+              date: dateVal,
+              title: memoVal || `${selectedCat}（学食代）`,
+              amount: amt
+            });
+          }
+
+          if (deductAsset && state.assets[selectedPm] !== undefined) {
+            state.assets[selectedPm] = (Number(state.assets[selectedPm]) || 0) - amt;
+            state.assetLogs.unshift({
+              id: `al_${Date.now()}`,
+              asset: selectedPm,
+              type: "out",
+              amount: amt,
+              category: selectedCat,
+              date: dateVal,
+              memo: memoVal || `${selectedCat}（支出）`
+            });
+          }
+
+          state.homeExpenseSheetOpen = false;
+          saveState();
+          render();
+        });
+      }
+
+      // お小遣い・学食代モーダル
+      document.querySelectorAll("[data-open-fund]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          state.specialFundModal = btn.getAttribute("data-open-fund");
+          saveState();
+          render();
+        });
+      });
+      const closeFundBtn = document.getElementById("closeSpecialFundBtn");
+      const fundBackdrop = document.getElementById("specialFundBackdrop");
+      if (closeFundBtn) closeFundBtn.addEventListener("click", () => { state.specialFundModal = null; saveState(); render(); });
+      if (fundBackdrop) fundBackdrop.addEventListener("click", () => { state.specialFundModal = null; saveState(); render(); });
+
+      const fundForm = document.getElementById("specialFundForm");
+      if (fundForm) {
+        fundForm.addEventListener("submit", (e) => {
+          e.preventDefault();
+          const bVal = Math.max(0, Number(document.getElementById("fundBudgetInput").value) || 0);
+          const uVal = Math.max(0, Number(document.getElementById("fundUsedInput").value) || 0);
+          if (state.specialFundModal === "pocket") {
+            state.pocketBudget = bVal;
+            state.pocketUsed = uVal;
+          } else if (state.specialFundModal === "meal") {
+            state.mealBudget = bVal;
+            state.mealUsed = uVal;
+          }
+          state.specialFundModal = null;
+          saveState();
+          render();
+        });
+      }
+
+      // 履歴サブタブ切替
+      document.querySelectorAll("[data-hist-subtab]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          state.historySubTab = btn.getAttribute("data-hist-subtab");
+          saveState();
+          render();
+        });
+      });
+
+      // 支出履歴：スクロール位置復元＆保存
+      const tagBar = document.getElementById("expenseTagScrollBar");
+      if (tagBar) {
+        tagBar.scrollLeft = state.expenseScrollLeft || 0;
+        tagBar.addEventListener("scroll", () => {
+          state.expenseScrollLeft = tagBar.scrollLeft;
+        });
+      }
+
+      document.querySelectorAll("[data-exp-filter-tag]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const bar = document.getElementById("expenseTagScrollBar");
+          state.expenseScrollLeft = bar ? bar.scrollLeft : state.expenseScrollLeft;
+          state.expenseCategoryFilter = btn.getAttribute("data-exp-filter-tag");
+          saveState();
+          render();
+        });
+      });
+
+      const expSearch = document.getElementById("expenseSearchInput");
+      if (expSearch) {
+        expSearch.addEventListener("input", (e) => {
+          state.expenseSearch = e.target.value;
+          saveState();
+          render();
+          const nextInput = document.getElementById("expenseSearchInput");
+          if (nextInput) {
+            nextInput.focus();
+            nextInput.setSelectionRange(nextInput.value.length, nextInput.value.length);
+          }
+        });
+      }
+
+      const expStart = document.getElementById("expFilterStart");
+      if (expStart) expStart.addEventListener("change", (e) => { state.expenseStartDate = e.target.value; saveState(); render(); });
+      const expEnd = document.getElementById("expFilterEnd");
+      if (expEnd) expEnd.addEventListener("change", (e) => { state.expenseEndDate = e.target.value; saveState(); render(); });
+
+      // 支出履歴：編集・削除
+      document.querySelectorAll("[data-edit-expense]").forEach((el) => {
+        el.addEventListener("click", () => {
+          state.editingExpenseId = el.getAttribute("data-edit-expense");
+          saveState();
+          render();
+        });
+      });
+      document.querySelectorAll("[data-delete-expense]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const id = btn.getAttribute("data-delete-expense");
+          state.expenses = state.expenses.filter((x) => x.id !== id);
+          saveState();
+          render();
+        });
+      });
+
+      const closeEditExpBtn = document.getElementById("closeEditExpenseBtn");
+      const editExpBackdrop = document.getElementById("editExpenseBackdrop");
+      if (closeEditExpBtn) closeEditExpBtn.addEventListener("click", () => { state.editingExpenseId = null; saveState(); render(); });
+      if (editExpBackdrop) editExpBackdrop.addEventListener("click", () => { state.editingExpenseId = null; saveState(); render(); });
+
+      const editExpForm = document.getElementById("editExpenseForm");
+      if (editExpForm) {
+        editExpForm.addEventListener("submit", (e) => {
+          e.preventDefault();
+          const idx = state.expenses.findIndex((x) => x.id === state.editingExpenseId);
+          if (idx === -1) return;
+          const amt = Number(document.getElementById("editExpAmount").value);
+          if (!amt || amt <= 0) return;
+          state.expenses[idx] = {
+            ...state.expenses[idx],
+            amount: amt,
+            category: document.getElementById("editExpCategory").value,
+            paymentMethod: document.getElementById("editExpPayment").value,
+            specialPurpose: document.getElementById("editExpSpecial").value,
+            date: document.getElementById("editExpDate").value || getTodayStr(),
+            memo: document.getElementById("editExpMemo").value.trim()
+          };
+          state.editingExpenseId = null;
+          saveState();
+          render();
+        });
+      }
+
+      // カレンダー履歴操作
+      const calPrev = document.getElementById("calPrevMonthBtn");
+      const calNext = document.getElementById("calNextMonthBtn");
+      if (calPrev) calPrev.addEventListener("click", () => { state.calendarMonth = shiftMonthStr(state.calendarMonth, -1); saveState(); render(); });
+      if (calNext) calNext.addEventListener("click", () => { state.calendarMonth = shiftMonthStr(state.calendarMonth, 1); saveState(); render(); });
+      document.querySelectorAll("[data-cal-date]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          state.selectedCalendarDate = btn.getAttribute("data-cal-date");
+          saveState();
+          render();
+        });
+      });
+      const clearCalDateBtn = document.getElementById("clearCalDateBtn");
+      if (clearCalDateBtn) clearCalDateBtn.addEventListener("click", () => { state.selectedCalendarDate = null; saveState(); render(); });
+
+      // 収入履歴検索・期間
+      const incHistSearch = document.getElementById("incomeHistSearchInput");
+      if (incHistSearch) {
+        incHistSearch.addEventListener("input", (e) => {
+          state.incomeSearch = e.target.value;
+          saveState();
+          render();
+          const el = document.getElementById("incomeHistSearchInput");
+          if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); }
+        });
+      }
+      const incStart = document.getElementById("incFilterStart");
+      if (incStart) incStart.addEventListener("change", (e) => { state.incomeStartDate = e.target.value; saveState(); render(); });
+      const incEnd = document.getElementById("incFilterEnd");
+      if (incEnd) incEnd.addEventListener("change", (e) => { state.incomeEndDate = e.target.value; saveState(); render(); });
+
+      // 資産タブ
+      document.querySelectorAll("[data-select-asset]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          state.selectedAssetDetail = btn.getAttribute("data-select-asset");
+          state.assetDetailSearch = "";
+          saveState();
+          render();
+        });
+      });
+      const backAssetsBtn = document.getElementById("backToAssetsListBtn");
+      if (backAssetsBtn) backAssetsBtn.addEventListener("click", () => {
+        state.selectedAssetDetail = null;
+        state.assetDetailSearch = "";
+        saveState();
+        render();
+      });
+
+      const assetDetSearch = document.getElementById("assetDetailSearchInput");
+      if (assetDetSearch) {
+        assetDetSearch.addEventListener("input", (e) => {
+          state.assetDetailSearch = e.target.value;
+          saveState();
+          render();
+          const el = document.getElementById("assetDetailSearchInput");
+          if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); }
+        });
+      }
+
+      const openAdjPlus = document.getElementById("openAssetAdjustPlusBtn");
+      if (openAdjPlus) openAdjPlus.addEventListener("click", () => {
+        state.assetAdjustType = "in";
+        state.assetAdjustModalOpen = true;
+        saveState();
+        render();
+      });
+      const closeAdjBtn = document.getElementById("closeAssetAdjustBtn");
+      const adjBackdrop = document.getElementById("assetAdjustBackdrop");
+      if (closeAdjBtn) closeAdjBtn.addEventListener("click", () => { state.assetAdjustModalOpen = false; saveState(); render(); });
+      if (adjBackdrop) adjBackdrop.addEventListener("click", () => { state.assetAdjustModalOpen = false; saveState(); render(); });
+
+      const adjInBtn = document.getElementById("adjTypeInBtn");
+      const adjOutBtn = document.getElementById("adjTypeOutBtn");
+      if (adjInBtn) adjInBtn.addEventListener("click", () => { state.assetAdjustType = "in"; render(); });
+      if (adjOutBtn) adjOutBtn.addEventListener("click", () => { state.assetAdjustType = "out"; render(); });
+
+      const adjForm = document.getElementById("assetAdjustForm");
+      if (adjForm) {
+        adjForm.addEventListener("submit", (e) => {
+          e.preventDefault();
+          const amt = Number(document.getElementById("adjAmountInput").value);
+          if (!amt || amt <= 0) return;
+          const memo = document.getElementById("adjMemoInput").value.trim() || "残高調整";
+          const assetName = state.selectedAssetDetail;
+          const isIn = state.assetAdjustType !== "out";
+          const curBal = Number(state.assets[assetName]) || 0;
+          state.assets[assetName] = isIn ? curBal + amt : curBal - amt;
+
+          state.assetLogs.unshift({
+            id: `al_${Date.now()}`,
+            asset: assetName,
+            type: isIn ? "in" : "out",
+            amount: amt,
+            category: "残高調整",
+            date: getTodayStr(),
+            memo
+          });
+          state.assetAdjustModalOpen = false;
+          saveState();
+          render();
+        });
+      }
+
+      // 収入・シフト・勤務先設定タブ
+      const incPrev = document.getElementById("incPrevMonthBtn");
+      const incNext = document.getElementById("incNextMonthBtn");
+      if (incPrev) incPrev.addEventListener("click", () => { state.incomeMonth = shiftMonthStr(state.incomeMonth, -1); saveState(); render(); });
+      if (incNext) incNext.addEventListener("click", () => { state.incomeMonth = shiftMonthStr(state.incomeMonth, 1); saveState(); render(); });
+
+      document.querySelectorAll("[data-inc-mode]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          state.incomeViewMode = btn.getAttribute("data-inc-mode");
+          saveState();
+          render();
+        });
+      });
+
+      const editGoalBtn = document.getElementById("editIncomeGoalBtn");
+      if (editGoalBtn) {
+        editGoalBtn.addEventListener("click", () => {
+          const val = window.prompt("月間目標金額を入力してください（円）", String(state.incomeMonthlyGoal || 50000));
+          if (val !== null) {
+            const num = Number(val);
+            if (!Number.isNaN(num) && num >= 0) {
+              state.incomeMonthlyGoal = num;
+              saveState();
+              render();
+            }
+          }
+        });
+      }
+
+      const openWpBtn = document.getElementById("openWorkplaceSettingsBtn");
+      if (openWpBtn) openWpBtn.addEventListener("click", () => {
+        state.editingWorkplaceId = null;
+        state.workplaceModalOpen = true;
+        saveState();
+        render();
+      });
+      const closeWpBtn = document.getElementById("closeWorkplaceBtn");
+      const wpBackdrop = document.getElementById("workplaceBackdrop");
+      if (closeWpBtn) closeWpBtn.addEventListener("click", () => { state.workplaceModalOpen = false; state.editingWorkplaceId = null; saveState(); render(); });
+      if (wpBackdrop) wpBackdrop.addEventListener("click", () => { state.workplaceModalOpen = false; state.editingWorkplaceId = null; saveState(); render(); });
+
+      document.querySelectorAll("[data-edit-wp]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          state.editingWorkplaceId = btn.getAttribute("data-edit-wp");
+          render();
+        });
+      });
+      document.querySelectorAll("[data-del-wp]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const id = btn.getAttribute("data-del-wp");
+          if (state.workplaces.length <= 1) return;
+          state.workplaces = state.workplaces.filter((w) => w.id !== id);
+          if (state.editingWorkplaceId === id) state.editingWorkplaceId = null;
+          saveState();
+          render();
+        });
+      });
+      const cancelWpEdit = document.getElementById("cancelWpEditBtn");
+      if (cancelWpEdit) cancelWpEdit.addEventListener("click", () => { state.editingWorkplaceId = null; render(); });
+
+      const wpForm = document.getElementById("workplaceForm");
+      if (wpForm) {
+        wpForm.addEventListener("submit", (e) => {
+          e.preventDefault();
+          const name = document.getElementById("wpNameInput").value.trim();
+          if (!name) return;
+          const wage = Math.max(0, Number(document.getElementById("wpWageInput").value) || 0);
+          const commute = Math.max(0, Number(document.getElementById("wpCommuteInput").value) || 0);
+          const payTiming = document.getElementById("wpPayTimingSelect").value;
+          const defaultAsset = document.getElementById("wpAssetSelect").value;
+
+          if (state.editingWorkplaceId) {
+            const idx = state.workplaces.findIndex((w) => w.id === state.editingWorkplaceId);
+            if (idx !== -1) {
+              state.workplaces[idx] = { ...state.workplaces[idx], name, hourlyWage: wage, commuteAllowance: commute, payTiming, defaultAsset };
+            }
+          } else {
+            state.workplaces.push({
+              id: `wp_${Date.now()}`,
+              name,
+              color: "#23221f",
+              payTiming,
+              payDay: 15,
+              hourlyWage: wage,
+              commuteAllowance: commute,
+              defaultAsset
+            });
+          }
+          state.editingWorkplaceId = null;
+          saveState();
+          render();
+        });
+      }
+
+      // シフト追加・削除
+      const shiftForm = document.getElementById("shiftForm");
+      if (shiftForm) {
+        shiftForm.addEventListener("submit", (e) => {
+          e.preventDefault();
+          const workplaceId = document.getElementById("shiftWpSelect").value;
+          const date = document.getElementById("shiftDateInput").value || getTodayStr();
+          const start = document.getElementById("shiftStartInput").value;
+          const end = document.getElementById("shiftEndInput").value;
+          const status = document.getElementById("shiftStatusSelect").value;
+
+          state.shifts.push({
+            id: `sh_${Date.now()}`,
+            workplaceId,
+            date,
+            start,
+            end,
+            status
+          });
+          saveState();
+          render();
+        });
+      }
+      document.querySelectorAll("[data-delete-shift]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const id = btn.getAttribute("data-delete-shift");
+          state.shifts = state.shifts.filter((s) => s.id !== id);
+          saveState();
+          render();
+        });
+      });
+
+      // 臨時・その他収入追加
+      const extraIncForm = document.getElementById("extraIncomeForm");
+      if (extraIncForm) {
+        extraIncForm.addEventListener("submit", (e) => {
+          e.preventDefault();
+          const amt = Number(document.getElementById("extraIncAmount").value);
+          if (!amt || amt <= 0) return;
+          const asset = document.getElementById("extraIncAsset").value;
+          const date = document.getElementById("extraIncDate").value || getTodayStr();
+          const memo = document.getElementById("extraIncMemo").value.trim() || "臨時収入";
+
+          state.assets[asset] = (Number(state.assets[asset]) || 0) + amt;
+          state.assetLogs.unshift({
+            id: `al_${Date.now()}`,
+            asset,
+            type: "in",
+            amount: amt,
+            category: "収入",
+            date,
+            memo,
+            incomeMonth: date.slice(0, 7),
+            isPlanned: false
+          });
+          saveState();
+          render();
+        });
+      }
+
+      // 振り返りタブ
+      document.querySelectorAll("[data-rev-mode]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          state.reviewPeriodMode = btn.getAttribute("data-rev-mode");
+          saveState();
+          render();
+        });
+      });
+      const revStart = document.getElementById("revStartInput");
+      if (revStart) revStart.addEventListener("change", (e) => { state.reviewStartDate = e.target.value; saveState(); render(); });
+      const revEnd = document.getElementById("revEndInput");
+      if (revEnd) revEnd.addEventListener("change", (e) => { state.reviewEndDate = e.target.value; saveState(); render(); });
+    }
+
+    render();
+  </script>
+</body>
+</html>
